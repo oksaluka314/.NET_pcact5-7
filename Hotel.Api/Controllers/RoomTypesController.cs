@@ -1,4 +1,5 @@
 using Hotel.Api.Dtos;
+using Hotel.Api.Errors;
 using Hotel.DAL.Data;
 using Hotel.DAL.Entities;
 using Microsoft.AspNetCore.Mvc;
@@ -18,6 +19,7 @@ public class RoomTypesController : ControllerBase
     }
 
     [HttpGet]
+    [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<ActionResult<List<RoomTypeDto>>> GetAll(CancellationToken ct)
     {
         return await _db.RoomTypes
@@ -27,18 +29,22 @@ public class RoomTypesController : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<RoomTypeDto>> GetById(int id, CancellationToken ct)
     {
-        var roomType = await _db.RoomTypes.FindAsync([id], ct);
-        return roomType is null ? NotFound() : roomType.ToDto();
+        var roomType = await FindRoomTypeAsync(id, ct);
+        return roomType.ToDto();
     }
 
     [HttpGet("{id:int}/rooms")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<RoomDto>>> GetRooms(int id, CancellationToken ct)
     {
         if (!await _db.RoomTypes.AnyAsync(t => t.Id == id, ct))
         {
-            return NotFound();
+            throw new NotFoundException("Тип номера", id);
         }
 
         return await _db.Rooms
@@ -50,8 +56,13 @@ public class RoomTypesController : ControllerBase
     }
 
     [HttpPost]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<RoomTypeDto>> Create(SaveRoomTypeDto dto, CancellationToken ct)
     {
+        await EnsureNameIsFreeAsync(dto.Name, null, ct);
+
         var roomType = new RoomType { Name = dto.Name, Description = dto.Description };
         _db.RoomTypes.Add(roomType);
         await _db.SaveChangesAsync(ct);
@@ -60,13 +71,14 @@ public class RoomTypesController : ControllerBase
     }
 
     [HttpPut("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Update(int id, SaveRoomTypeDto dto, CancellationToken ct)
     {
-        var roomType = await _db.RoomTypes.FindAsync([id], ct);
-        if (roomType is null)
-        {
-            return NotFound();
-        }
+        var roomType = await FindRoomTypeAsync(id, ct);
+        await EnsureNameIsFreeAsync(dto.Name, id, ct);
 
         roomType.Name = dto.Name;
         roomType.Description = dto.Description;
@@ -75,16 +87,33 @@ public class RoomTypesController : ControllerBase
     }
 
     [HttpDelete("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
-        var roomType = await _db.RoomTypes.FindAsync([id], ct);
-        if (roomType is null)
+        var roomType = await FindRoomTypeAsync(id, ct);
+        if (await _db.Rooms.AnyAsync(r => r.RoomTypeId == id, ct))
         {
-            return NotFound();
+            throw new ConflictException($"Тип номера {roomType.Name} не можна видалити, бо в ньому є номери");
         }
 
         _db.RoomTypes.Remove(roomType);
         await _db.SaveChangesAsync(ct);
         return NoContent();
+    }
+
+    private async Task<RoomType> FindRoomTypeAsync(int id, CancellationToken ct)
+    {
+        return await _db.RoomTypes.FindAsync([id], ct)
+            ?? throw new NotFoundException("Тип номера", id);
+    }
+
+    private async Task EnsureNameIsFreeAsync(string name, int? exceptId, CancellationToken ct)
+    {
+        if (await _db.RoomTypes.AnyAsync(t => t.Name == name && t.Id != exceptId, ct))
+        {
+            throw new ConflictException($"Тип номера з назвою {name} уже існує");
+        }
     }
 }
