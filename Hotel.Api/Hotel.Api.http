@@ -1,0 +1,7 @@
+@host = http://localhost:5263
+
+GET {{host}}/api/room-types
+
+###
+
+GET {{host}}/api/rooms
