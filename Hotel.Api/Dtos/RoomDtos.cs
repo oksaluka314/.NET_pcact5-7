@@ -11,11 +11,11 @@ public record RoomDetailsDto(
     int Id, string Number, int Floor, decimal PricePerNight, int Capacity, int RoomTypeId, string RoomTypeName);
 
 public record SaveRoomDto(
-    [Range(1, int.MaxValue, ErrorMessage = "Вкажіть тип номера")] int RoomTypeId,
-    [RegularExpression(@"^\d{3,4}$", ErrorMessage = "Номер кімнати має містити 3 або 4 цифри")] string Number,
-    [Range(0, 50, ErrorMessage = "Поверх має бути від 0 до 50")] int Floor,
-    [Range(0.01, 1_000_000, ErrorMessage = "Ціна за ніч має бути більшою за 0")] decimal PricePerNight,
-    [Range(1, 6, ErrorMessage = "Місткість має бути від 1 до 6")] int Capacity);
+    [Range(1, int.MaxValue, ErrorMessage = "Р’РєР°Р¶С–С‚СЊ С‚РёРї РЅРѕРјРµСЂР°")] int RoomTypeId,
+    [RegularExpression(@"^\d{3,4}$", ErrorMessage = "РќРѕРјРµСЂ РєС–РјРЅР°С‚Рё РјР°С” РјС–СЃС‚РёС‚Рё 3 Р°Р±Рѕ 4 С†РёС„СЂРё")] string Number,
+    [Range(0, 50, ErrorMessage = "РџРѕРІРµСЂС… РјР°С” Р±СѓС‚Рё РІС–Рґ 0 РґРѕ 50")] int Floor,
+    [Range(0.01, 1_000_000, ErrorMessage = "Р¦С–РЅР° Р·Р° РЅС–С‡ РјР°С” Р±СѓС‚Рё Р±С–Р»СЊС€РѕСЋ Р·Р° 0")] decimal PricePerNight,
+    [Range(1, 6, ErrorMessage = "РњС–СЃС‚РєС–СЃС‚СЊ РјР°С” Р±СѓС‚Рё РІС–Рґ 1 РґРѕ 6")] int Capacity);
 
 public class RoomQuery : PageQuery
 {
@@ -24,7 +24,7 @@ public class RoomQuery : PageQuery
     [Range(1, 6)]
     public int? MinCapacity { get; set; }
 
-    [RegularExpression("^(pricePerNight|floor)$", ErrorMessage = "sortBy: pricePerNight або floor")]
+    [RegularExpression("^(pricePerNight|floor)$", ErrorMessage = "sortBy: pricePerNight Р°Р±Рѕ floor")]
     public string? SortBy { get; set; }
 
     public bool Desc { get; set; }

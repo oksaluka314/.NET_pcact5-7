@@ -44,7 +44,7 @@ public class RoomTypesController : ControllerBase
     {
         if (!await _db.RoomTypes.AnyAsync(t => t.Id == id, ct))
         {
-            throw new NotFoundException("Тип номера", id);
+            throw new NotFoundException("РўРёРї РЅРѕРјРµСЂР°", id);
         }
 
         return await _db.Rooms
@@ -95,7 +95,7 @@ public class RoomTypesController : ControllerBase
         var roomType = await FindRoomTypeAsync(id, ct);
         if (await _db.Rooms.AnyAsync(r => r.RoomTypeId == id, ct))
         {
-            throw new ConflictException($"Тип номера {roomType.Name} не можна видалити, бо в ньому є номери");
+            throw new ConflictException($"РўРёРї РЅРѕРјРµСЂР° {roomType.Name} РЅРµ РјРѕР¶РЅР° РІРёРґР°Р»РёС‚Рё, Р±Рѕ РІ РЅСЊРѕРјСѓ С” РЅРѕРјРµСЂРё");
         }
 
         _db.RoomTypes.Remove(roomType);
@@ -106,14 +106,14 @@ public class RoomTypesController : ControllerBase
     private async Task<RoomType> FindRoomTypeAsync(int id, CancellationToken ct)
     {
         return await _db.RoomTypes.FindAsync([id], ct)
-            ?? throw new NotFoundException("Тип номера", id);
+            ?? throw new NotFoundException("РўРёРї РЅРѕРјРµСЂР°", id);
     }
 
     private async Task EnsureNameIsFreeAsync(string name, int? exceptId, CancellationToken ct)
     {
         if (await _db.RoomTypes.AnyAsync(t => t.Name == name && t.Id != exceptId, ct))
         {
-            throw new ConflictException($"Тип номера з назвою {name} уже існує");
+            throw new ConflictException($"РўРёРї РЅРѕРјРµСЂР° Р· РЅР°Р·РІРѕСЋ {name} СѓР¶Рµ С–СЃРЅСѓС”");
         }
     }
 }
