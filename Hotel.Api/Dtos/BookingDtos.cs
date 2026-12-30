@@ -26,7 +26,7 @@ public class BookingQuery : PageQuery
 }
 
 public record CreateBookingDto(
-    [Range(1, int.MaxValue, ErrorMessage = "Вкажіть гостя")] int GuestId,
+    [Range(1, int.MaxValue, ErrorMessage = "Вкажіть гостя")] int? GuestId,
     DateOnly CheckIn,
     DateOnly CheckOut) : IValidatableObject
 {

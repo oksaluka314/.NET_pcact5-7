@@ -1,7 +1,9 @@
+using Hotel.Api.Auth;
 using Hotel.Api.Dtos;
 using Hotel.Api.Errors;
 using Hotel.DAL.Data;
 using Hotel.DAL.Entities;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,6 +11,7 @@ namespace Hotel.Api.Controllers;
 
 [ApiController]
 [Route("api/room-types")]
+[Authorize(Policy = Policies.AdminOnly)]
 public class RoomTypesController : ControllerBase
 {
     private readonly AppDbContext _db;
@@ -19,6 +22,7 @@ public class RoomTypesController : ControllerBase
     }
 
     [HttpGet]
+    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<ActionResult<List<RoomTypeDto>>> GetAll(CancellationToken ct)
     {
@@ -29,6 +33,7 @@ public class RoomTypesController : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<RoomTypeDto>> GetById(int id, CancellationToken ct)
@@ -38,6 +43,7 @@ public class RoomTypesController : ControllerBase
     }
 
     [HttpGet("{id:int}/rooms")]
+    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<RoomDto>>> GetRooms(int id, CancellationToken ct)
@@ -58,6 +64,8 @@ public class RoomTypesController : ControllerBase
     [HttpPost]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<RoomTypeDto>> Create(SaveRoomTypeDto dto, CancellationToken ct)
     {
@@ -73,6 +81,8 @@ public class RoomTypesController : ControllerBase
     [HttpPut("{id:int}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Update(int id, SaveRoomTypeDto dto, CancellationToken ct)
@@ -88,6 +98,8 @@ public class RoomTypesController : ControllerBase
 
     [HttpDelete("{id:int}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)

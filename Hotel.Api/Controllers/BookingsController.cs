@@ -1,8 +1,10 @@
+using Hotel.Api.Auth;
 using Hotel.Api.Dtos;
 using Hotel.Api.Errors;
 using Hotel.Api.Extensions;
 using Hotel.DAL.Data;
 using Hotel.DAL.Entities;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,6 +12,7 @@ namespace Hotel.Api.Controllers;
 
 [ApiController]
 [Route("api/bookings")]
+[Authorize]
 public class BookingsController : ControllerBase
 {
     private readonly AppDbContext _db;
@@ -22,73 +25,76 @@ public class BookingsController : ControllerBase
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<PagedResult<BookingListItemDto>>> GetAll([FromQuery] BookingQuery query, CancellationToken ct)
     {
-        IQueryable<Booking> bookings = _db.Bookings;
+        var ownGuestId = await GetOwnGuestIdAsync(ct);
+        return await QueryBookingsAsync(query, ownGuestId ?? query.GuestId, ct);
+    }
 
-        if (query.Status is not null)
+    [HttpGet("/api/me/bookings")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<PagedResult<BookingListItemDto>>> GetMine([FromQuery] BookingQuery query, CancellationToken ct)
+    {
+        var guestId = await FindCurrentGuestIdAsync(ct);
+        if (guestId is null)
         {
-            bookings = bookings.Where(b => b.Status == query.Status);
+            return new PagedResult<BookingListItemDto>([], query.Page, query.PageSize, 0);
         }
 
-        if (query.GuestId is not null)
-        {
-            bookings = bookings.Where(b => b.GuestId == query.GuestId);
-        }
+        return await QueryBookingsAsync(query, guestId, ct);
+    }
 
-        bookings = query.Desc
-            ? bookings.OrderByDescending(b => b.CheckIn).ThenByDescending(b => b.Id)
-            : bookings.OrderBy(b => b.CheckIn).ThenBy(b => b.Id);
-
-        var page = await bookings
-            .Select(b => new
-            {
-                b.Id,
-                GuestName = b.Guest.FullName,
-                b.CheckIn,
-                b.CheckOut,
-                RoomsCount = b.Rooms.Count,
-                PricePerNight = b.Rooms.Sum(r => r.PricePerNight),
-                b.Status,
-            })
-            .ToPagedResultAsync(query, ct);
-
-        // Кількість ночей і сума рахуються в C#, бо різницю DateOnly SQLite не обчислює
-        var items = page.Items
-            .Select(b =>
-            {
-                var nights = b.CheckOut.DayNumber - b.CheckIn.DayNumber;
-                return new BookingListItemDto(
-                    b.Id, b.GuestName, b.CheckIn, b.CheckOut,
-                    nights, b.RoomsCount, nights * b.PricePerNight, b.Status);
-            })
-            .ToList();
-
-        return new PagedResult<BookingListItemDto>(items, page.Page, page.PageSize, page.TotalCount);
+    [HttpGet("/api/guests/{guestId:int}/bookings")]
+    [Authorize(Policy = Policies.StaffOnly)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PagedResult<BookingListItemDto>>> GetByGuest(
+        int guestId, [FromQuery] BookingQuery query, CancellationToken ct)
+    {
+        await EnsureGuestExistsAsync(guestId, ct);
+        return await QueryBookingsAsync(query, guestId, ct);
     }
 
     [HttpGet("{id:int}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<BookingDetailsDto>> GetById(int id, CancellationToken ct)
     {
-        return await LoadDetailsAsync(id, ct) ?? throw new NotFoundException("Бронювання", id);
+        var booking = await LoadDetailsAsync(id, ct) ?? throw new NotFoundException("Бронювання", id);
+        await EnsureOwnerAsync(booking.GuestId, ct);
+        return booking;
     }
 
     [HttpPost]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<BookingDetailsDto>> Create(CreateBookingDto dto, CancellationToken ct)
     {
-        if (!await _db.Guests.AnyAsync(g => g.Id == dto.GuestId, ct))
+        // Для Customer профіль береться з токена, а guestId з тіла запиту ігнорується
+        var guestId = await GetOwnGuestIdAsync(ct) ?? dto.GuestId;
+        if (guestId is null)
         {
-            throw new NotFoundException("Гість", dto.GuestId);
+            ModelState.AddModelError(nameof(dto.GuestId), "Вкажіть гостя");
+            return ValidationProblem();
         }
+
+        await EnsureGuestExistsAsync(guestId.Value, ct);
 
         var booking = new Booking
         {
-            GuestId = dto.GuestId,
+            GuestId = guestId.Value,
             CheckIn = dto.CheckIn,
             CheckOut = dto.CheckOut,
             CreatedAt = DateTime.UtcNow,
@@ -103,6 +109,8 @@ public class BookingsController : ControllerBase
     [HttpPost("{id:int}/rooms")]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<BookingRoomDto>> AddRoom(int id, AddBookingRoomDto dto, CancellationToken ct)
@@ -138,6 +146,8 @@ public class BookingsController : ControllerBase
     [HttpPut("{id:int}/rooms/{lineId:int}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> UpdateRoom(int id, int lineId, UpdateBookingRoomDto dto, CancellationToken ct)
@@ -153,6 +163,8 @@ public class BookingsController : ControllerBase
 
     [HttpDelete("{id:int}/rooms/{lineId:int}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RemoveRoom(int id, int lineId, CancellationToken ct)
@@ -167,14 +179,20 @@ public class BookingsController : ControllerBase
     }
 
     [HttpPost("{id:int}/check-in")]
+    [Authorize(Policy = Policies.StaffOnly)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public Task<IActionResult> CheckIn(int id, CancellationToken ct) =>
         ChangeStatusAsync(id, BookingStatus.Booked, BookingStatus.CheckedIn, ct);
 
     [HttpPost("{id:int}/check-out")]
+    [Authorize(Policy = Policies.StaffOnly)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public Task<IActionResult> CheckOut(int id, CancellationToken ct) =>
@@ -182,10 +200,58 @@ public class BookingsController : ControllerBase
 
     [HttpPost("{id:int}/cancel")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public Task<IActionResult> Cancel(int id, CancellationToken ct) =>
         ChangeStatusAsync(id, BookingStatus.Booked, BookingStatus.Cancelled, ct);
+
+    private async Task<PagedResult<BookingListItemDto>> QueryBookingsAsync(
+        BookingQuery query, int? guestId, CancellationToken ct)
+    {
+        IQueryable<Booking> bookings = _db.Bookings;
+
+        if (query.Status is not null)
+        {
+            bookings = bookings.Where(b => b.Status == query.Status);
+        }
+
+        if (guestId is not null)
+        {
+            bookings = bookings.Where(b => b.GuestId == guestId);
+        }
+
+        bookings = query.Desc
+            ? bookings.OrderByDescending(b => b.CheckIn).ThenByDescending(b => b.Id)
+            : bookings.OrderBy(b => b.CheckIn).ThenBy(b => b.Id);
+
+        var page = await bookings
+            .Select(b => new
+            {
+                b.Id,
+                GuestName = b.Guest.FullName,
+                b.CheckIn,
+                b.CheckOut,
+                RoomsCount = b.Rooms.Count,
+                PricePerNight = b.Rooms.Sum(r => r.PricePerNight),
+                b.Status,
+            })
+            .ToPagedResultAsync(query, ct);
+
+        // Кількість ночей і сума рахуються в C#, бо різницю DateOnly SQLite не обчислює
+        var items = page.Items
+            .Select(b =>
+            {
+                var nights = b.CheckOut.DayNumber - b.CheckIn.DayNumber;
+                return new BookingListItemDto(
+                    b.Id, b.GuestName, b.CheckIn, b.CheckOut,
+                    nights, b.RoomsCount, nights * b.PricePerNight, b.Status);
+            })
+            .ToList();
+
+        return new PagedResult<BookingListItemDto>(items, page.Page, page.PageSize, page.TotalCount);
+    }
 
     private async Task<BookingDetailsDto?> LoadDetailsAsync(int id, CancellationToken ct)
     {
@@ -203,8 +269,48 @@ public class BookingsController : ControllerBase
 
     private async Task<Booking> FindBookingAsync(int id, CancellationToken ct)
     {
-        return await _db.Bookings.FindAsync([id], ct)
+        var booking = await _db.Bookings.FindAsync([id], ct)
             ?? throw new NotFoundException("Бронювання", id);
+        await EnsureOwnerAsync(booking.GuestId, ct);
+        return booking;
+    }
+
+    private async Task EnsureGuestExistsAsync(int guestId, CancellationToken ct)
+    {
+        if (!await _db.Guests.AnyAsync(g => g.Id == guestId, ct))
+        {
+            throw new NotFoundException("Гість", guestId);
+        }
+    }
+
+    private async Task<int?> FindCurrentGuestIdAsync(CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        return await _db.Guests
+            .Where(g => g.UserId == userId)
+            .Select(g => (int?)g.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    // null означає доступ без обмеження (Staff, Admin), інакше повертається id профілю гостя
+    private async Task<int?> GetOwnGuestIdAsync(CancellationToken ct)
+    {
+        if (User.IsStaff())
+        {
+            return null;
+        }
+
+        return await FindCurrentGuestIdAsync(ct)
+            ?? throw new ForbiddenException("Обліковий запис не має профілю гостя");
+    }
+
+    private async Task EnsureOwnerAsync(int guestId, CancellationToken ct)
+    {
+        var ownGuestId = await GetOwnGuestIdAsync(ct);
+        if (ownGuestId is not null && ownGuestId != guestId)
+        {
+            throw new ForbiddenException("Бронювання належить іншому гостю");
+        }
     }
 
     // Пошук за парою id, тому позиція іншого бронювання дає 404
